@@ -1,0 +1,10 @@
+backend/.venv/
+backend/.env
+backend/__pycache__/
+backend/database/hirelens.db
+backend/chroma/
+backend/uploads/
+node_modules/
+frontend/dist/
+.pytest_cache/
+*.pyc
