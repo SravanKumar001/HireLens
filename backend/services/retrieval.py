@@ -6,9 +6,35 @@ class RetrievalStore:
         self.embedding_service = embedding_service
         self.client = chromadb.PersistentClient(path=persist_directory)
 
+    @staticmethod
+    def _collection_name(analysis_id):
+        return f"analysis_{analysis_id}"
+
+    @staticmethod
+    def _legacy_collection_name(analysis_id):
+        return f"analysis_{analysis_id[:8]}"
+
+    def _get_collection(self, analysis_id):
+        collections = self.client.list_collections()
+        names = {
+            collection.name if hasattr(collection, "name") else collection
+            for collection in collections
+        }
+        name = self._collection_name(analysis_id)
+        if name in names:
+            return self.client.get_collection(name=name)
+
+        legacy_name = self._legacy_collection_name(analysis_id)
+        if legacy_name not in names:
+            return None
+        collection = self.client.get_collection(name=legacy_name)
+        if (collection.metadata or {}).get("analysis_id") == analysis_id:
+            return collection
+        return None
+
     def index_document(self, analysis_id, chunks):
         collection = self.client.get_or_create_collection(
-            name=f"analysis_{analysis_id[:8]}",
+            name=self._collection_name(analysis_id),
             metadata={"analysis_id": analysis_id, "hnsw:space": "cosine"},
         )
         if chunks:
@@ -46,7 +72,9 @@ class RetrievalStore:
         return results
 
     def retrieve_for_query(self, analysis_id, query, top_k=3):
-        collection = self.client.get_or_create_collection(name=f"analysis_{analysis_id[:8]}")
+        collection = self._get_collection(analysis_id)
+        if collection is None:
+            return []
         count = collection.count()
         if not count or not query.strip():
             return []
@@ -64,7 +92,9 @@ class RetrievalStore:
         return self.retrieve_for_query(analysis_id, query, top_k)
 
     def get_chunk(self, analysis_id, chunk_id):
-        collection = self.client.get_collection(name=f"analysis_{analysis_id[:8]}")
+        collection = self._get_collection(analysis_id)
+        if collection is None:
+            return None
         response = collection.get(ids=[chunk_id], include=["documents", "metadatas"])
         if not response["ids"]:
             return None
@@ -77,8 +107,17 @@ class RetrievalStore:
         }
 
     def delete_analysis(self, analysis_id):
-        name = f"analysis_{analysis_id[:8]}"
-        try:
+        collections = self.client.list_collections()
+        names = {
+            collection.name if hasattr(collection, "name") else collection
+            for collection in collections
+        }
+        name = self._collection_name(analysis_id)
+        if name in names:
             self.client.delete_collection(name)
-        except Exception:
-            pass
+
+        legacy_name = self._legacy_collection_name(analysis_id)
+        if legacy_name != name and legacy_name in names:
+            legacy_collection = self.client.get_collection(name=legacy_name)
+            if (legacy_collection.metadata or {}).get("analysis_id") == analysis_id:
+                self.client.delete_collection(legacy_name)

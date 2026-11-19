@@ -25,3 +25,5 @@ jobs:
         run: cd frontend && npm ci
       - name: Frontend build
         run: cd frontend && npm run build
+      - name: Frontend lint
+        run: cd frontend && npm run lint

@@ -5,7 +5,28 @@ import pytest
 @pytest.mark.skipif(not os.getenv("GEMINI_API_KEY"), reason="GEMINI_API_KEY not configured")
 def test_live_gemini_smoke():
     from services.llm import LLMService
-    response = LLMService().generate_json(
-        'Return JSON only: {"status":"ok","text":"smoke test"}'
+    from services.analysis import analyze_documents, parse_job_description
+
+    resume = "Built backend services in Python and documented REST API behavior."
+    jd = "Required skills: Python backend development experience."
+    requirements = parse_job_description(jd)["requirements"]
+    chunk = {
+        "id": "live-resume-evidence",
+        "text": resume,
+        "filename": "synthetic-resume.txt",
+        "section": "Experience",
+        "document_type": "resume",
+    }
+    response = analyze_documents(
+        resume,
+        jd,
+        [chunk],
+        [],
+        [chunk],
+        LLMService(),
+        "live-test-analysis",
+        {requirements[0]["requirement_id"]: [chunk]},
     )
-    assert response
+    assert response["analysis_mode"] == "gemini"
+    assert response["model"]
+    assert response["requirements"][0]["citation_ids"] == ["live-resume-evidence"]
