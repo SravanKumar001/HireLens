@@ -1,3 +1,4 @@
+import logging
 import os
 import re
 import sqlite3
@@ -35,13 +36,16 @@ from schemas.models import (
     AccountCreateRequest,
     AccountDeleteRequest,
     AnalyzeRequest,
+    PreviewRequest,
     LoginRequest,
     PasswordUpdateRequest,
     ProfileUpdateRequest,
     SavedAnalysisRequest,
 )
 from services import auth as auth_service
-from services.analysis import analyze_documents, parse_job_description
+from services.analysis import analyze_documents, analyze_locally, parse_job_description
+from services.matching import rank_passages
+from services.practice import editing_suggestions, practice_questions
 from services.chunking import chunk_document
 from services.evaluation import run_evaluation
 from services.extraction import DocumentExtractionError, extract_document
@@ -57,19 +61,16 @@ CHROMA_DIR = BASE_DIR / "chroma"
 MAX_FILE_SIZE = 10 * 1024 * 1024
 SESSION_COOKIE = "hirelens_session"
 
-embedding_service = None
+logger = logging.getLogger(__name__)
 retrieval_store = None
 llm_service = LLMService()
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global embedding_service, retrieval_store
     init_db()
     UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
     CHROMA_DIR.mkdir(parents=True, exist_ok=True)
-    embedding_service = EmbeddingService()
-    retrieval_store = RetrievalStore(str(CHROMA_DIR), embedding_service)
     yield
 
 
@@ -152,55 +153,107 @@ def _analysis_payload_with_owned_documents(payload, user_id):
     return payload.model_copy(update=updates)
 
 
-def _perform_analysis(payload, user_id):
+def _store():
+    global retrieval_store
     if retrieval_store is None:
-        raise HTTPException(503, "Analysis services are not ready")
-    analysis_id = str(uuid4())
-    resume_text = payload.resume_text
-    jd_text = payload.jd_text
-    if not resume_text or not jd_text:
+        retrieval_store = RetrievalStore(str(CHROMA_DIR), None)
+    return retrieval_store
+
+
+def _remove_index(analysis_id, result):
+    # Fresh local reports keep their source passages in SQLite only.
+    if result and result.get("retrieval_method") == "keywords":
+        return
+    _store().delete_analysis(analysis_id)
+
+
+def _role_title(payload):
+    if payload.role_title.strip():
+        return payload.role_title.strip()
+    first = payload.jd_text.strip().splitlines()[0].strip("# []*")
+    if len(first) <= 90 and re.search(
+        r"\b(engineer|analyst|developer|intern|designer|manager|scientist|consultant|specialist)\b", first, re.I
+    ):
+        return re.sub(r"^(role|job title|position)\s*:\s*", "", first, flags=re.I)
+    if payload.jd_filename and "." in payload.jd_filename:
+        return Path(payload.jd_filename).stem.replace("_", " ")[:100]
+    return "Resume review"
+
+
+def _parse_criteria(text):
+    parsed = parse_job_description(text)
+    if not parsed["requirements"]:
+        raise HTTPException(422, "No requirements found. Add a Requirements heading and list the skills below it.")
+    if len(parsed["requirements"]) > 100:
+        raise HTTPException(422, "More than 100 criteria found. Keep only the relevant job requirements.")
+    return parsed
+
+
+def _perform_analysis(payload, user_id):
+    if not payload.resume_text.strip() or not payload.jd_text.strip():
         raise HTTPException(400, "Resume and job description text are required")
-    resume_chunks = chunk_document(
-        resume_text,
-        "resume",
-        payload.resume_filename or "resume",
-        metadata=payload.resume_metadata,
+    parsed = _parse_criteria(payload.jd_text)
+    requirements = parsed["requirements"]
+    analysis_id = str(uuid4())
+    chunks = chunk_document(
+        payload.resume_text, "resume", payload.resume_filename or "Resume", metadata=payload.resume_metadata,
     )
-    jd_chunks = chunk_document(jd_text, "jd", payload.jd_filename or "job-description")
-    retrieval_store.index_document(analysis_id, resume_chunks)
-    parsed_jd = parse_job_description(jd_text)
-    extracted_requirements = parsed_jd["requirements"]
-    retrieved_by_requirement = {
-        item["requirement_id"]: retrieval_store.retrieve_for_query(
-            analysis_id,
-            f'{item["requirement"]}. {item["detail"]}',
-            top_k=3,
-        )
-        for item in extracted_requirements
-    }
-    retrieved = []
-    seen_ids = set()
-    for chunks in retrieved_by_requirement.values():
-        for chunk in chunks:
-            if chunk["id"] not in seen_ids:
-                seen_ids.add(chunk["id"])
-                retrieved.append(chunk)
+    local = {item["requirement_id"]: rank_passages(item, chunks) for item in requirements}
+    notice = ""
+    result = None
+    indexed = False
+    if payload.mode == "gemini":
+        if not getattr(llm_service, "api_key", True):
+            notice = "Gemini is not configured."
+        elif len(requirements) > 30:
+            notice = "This job exceeds the 30-criterion limit for a Gemini request."
+        else:
+            candidates = local
+            try:
+                store = _store()
+                if getattr(store, "embedding_service", False) is None:
+                    store.embedding_service = EmbeddingService()
+                store.index_document(analysis_id, chunks)
+                indexed = True
+                semantic = store.retrieve_batch(analysis_id, requirements)
+                candidates = {
+                    key: list({c["id"]: c for c in local[key][:1] + semantic.get(key, []) + local[key]}.values())[:3]
+                    for key in local
+                }
+            except (OSError, ImportError, RuntimeError, ValueError) as exc:
+                logger.info("Semantic retrieval unavailable (%s). Using keyword search.", type(exc).__name__)
+                notice = "Semantic search was unavailable. Passages were selected by keyword."
+            try:
+                result = analyze_documents(
+                    payload.resume_text, payload.jd_text, chunks, [], _unique_passages(candidates),
+                    llm_service, analysis_id, candidates, parsed_jd=parsed,
+                )
+                if payload.role_title.strip():
+                    result["role_title"] = payload.role_title.strip()
+            except AIServiceError as exc:
+                notice = exc.public_message
+                if indexed:
+                    store.delete_analysis(analysis_id)
+                    indexed = False
+
+    if result is None:
+        if notice:
+            notice += " This report uses local matching."
+        result = analyze_locally(parsed, _role_title(payload), _unique_passages(local), local)
+    result["notice"] = notice
+    result["retrieval_method"] = "hybrid" if indexed else "keywords"
+    result["resume_filename"] = payload.resume_filename
     try:
-        result = analyze_documents(
-            resume_text,
-            jd_text,
-            resume_chunks,
-            jd_chunks,
-            retrieved,
-            llm_service,
-            analysis_id,
-            retrieved_by_requirement,
-        )
-    except AIServiceError as exc:
-        retrieval_store.delete_analysis(analysis_id)
-        raise HTTPException(status_code=exc.status_code, detail=exc.public_message) from exc
-    create_analysis(analysis_id, payload.model_dump(), result, user_id)
+        create_analysis(analysis_id, payload.model_dump(), result, user_id)
+    except Exception:
+        if indexed:
+            _store().delete_analysis(analysis_id)
+        raise
     return {"analysis_id": analysis_id, **result}
+
+
+def _unique_passages(groups):
+    return list({chunk["id"]: chunk for group in groups.values() for chunk in group}.values())
 
 
 def _pdf_font():
@@ -291,9 +344,15 @@ def _pdf_report(result):
 
     add_line(result.get("role_title") or "Resume analysis", 18, 8)
     add_line(f"Generated: {result.get('created_at', '')}")
+    if result.get("scoring_version") == 2:
+        add_line(f"Mode: {result['analysis_mode']} | {result['total_requirements']} criteria | "
+                 f"{result['uncertain_requirements']} uncertain")
+        add_line("All criteria count. Direct matches earn 1 point and partial matches earn half a point.")
+        if result.get("notice"):
+            add_line(result["notice"])
     add_line(
         f"Evidence coverage: {result.get('evidence_coverage', 0)}% "
-        "(experimental metric; not a hiring probability or ATS score)",
+        "(experimental metric, not a hiring probability or ATS score)",
         10,
         12,
     )
@@ -313,7 +372,8 @@ def _pdf_report(result):
             if item.get("explanation"):
                 add_line(item["explanation"], 9, 2)
             for evidence in item.get("evidence_sources", [])[:2]:
-                add_line(f"Resume evidence: {evidence.get('quote', '')}", 9, 2)
+                location = f" (page {evidence['page']})" if evidence.get("page") else ""
+                add_line(f"Resume evidence{location}: {evidence.get('quote', '')}", 9, 2)
             y += 4
 
     recommendations = result.get("recommendations") or []
@@ -433,10 +493,8 @@ def remove_account(
         raise HTTPException(404, "Account not found")
     deletion = list_user_data_for_deletion(user["id"])
     paths = [_owned_file_path(path) for path in deletion["document_paths"]]
-    if deletion["analysis_ids"] and retrieval_store is None:
-        raise HTTPException(503, "Evidence storage is not ready; account data was not deleted")
     for analysis_id in deletion["analysis_ids"]:
-        retrieval_store.delete_analysis(analysis_id)
+        _remove_index(analysis_id, get_analysis(analysis_id, user["id"]))
     removed = delete_user(user["id"])
     for path in paths:
         path.unlink(missing_ok=True)
@@ -455,7 +513,8 @@ def settings_status():
     return {
         "gemini_configured": bool(llm_service.api_key),
         "model": llm_service.model,
-        "embedding_model": embedding_service.model_name if embedding_service else "all-MiniLM-L6-v2",
+        "embedding_model": EmbeddingService.model_name,
+        "default_mode": "local",
     }
 
 
@@ -562,6 +621,11 @@ def resume_delete(document_id: str, user=Depends(get_current_user)):
     return {"deleted": True}
 
 
+@app.post("/api/requirements/preview")
+def preview(payload: PreviewRequest, user=Depends(get_current_user)):
+    return {"requirements": _parse_criteria(payload.jd_text)["requirements"]}
+
+
 @app.post("/api/analyses")
 def analyze(payload: AnalyzeRequest, user=Depends(get_current_user)):
     if not payload.resume_text or not payload.jd_text:
@@ -628,6 +692,8 @@ def resume_bullet_improvements(analysis_id: str, user=Depends(get_current_user))
     payload = get_analysis_payload(analysis_id, user["id"])
     if not payload:
         raise HTTPException(404, "Analysis source data not found")
+    if result.get("analysis_mode") == "local":
+        return {"improvements": editing_suggestions(payload.get("resume_text", ""), result["requirements"])}
     try:
         improvements = generate_resume_bullet_improvements(
             payload.get("resume_text", ""),
@@ -644,6 +710,8 @@ def interview_questions(analysis_id: str, user=Depends(get_current_user)):
     result = get_analysis(analysis_id, user["id"])
     if not result:
         raise HTTPException(404, "Analysis not found")
+    if result.get("analysis_mode") == "local":
+        return {"interview_questions": practice_questions(result["requirements"])}
     try:
         questions = generate_interview_questions(result, llm_service)
     except AIServiceError as exc:
@@ -653,11 +721,10 @@ def interview_questions(analysis_id: str, user=Depends(get_current_user)):
 
 @app.delete("/api/analyses/{analysis_id}")
 def analysis_delete(analysis_id: str, user=Depends(get_current_user)):
-    if not get_analysis(analysis_id, user["id"]):
+    result = get_analysis(analysis_id, user["id"])
+    if not result:
         raise HTTPException(404, "Analysis not found")
-    if retrieval_store is None:
-        raise HTTPException(503, "Evidence storage is not ready")
-    retrieval_store.delete_analysis(analysis_id)
+    _remove_index(analysis_id, result)
     if not delete_analysis(analysis_id, user["id"]):
         raise HTTPException(404, "Analysis not found")
     return {"deleted": True}
@@ -665,11 +732,12 @@ def analysis_delete(analysis_id: str, user=Depends(get_current_user)):
 
 @app.get("/api/analyses/{analysis_id}/evidence/{chunk_id}")
 def evidence(analysis_id: str, chunk_id: str, user=Depends(get_current_user)):
-    if not get_analysis(analysis_id, user["id"]):
+    result = get_analysis(analysis_id, user["id"])
+    if not result:
         raise HTTPException(404, "Analysis not found")
-    if retrieval_store is None:
-        raise HTTPException(503, "Evidence storage is not ready")
-    chunk = retrieval_store.get_chunk(analysis_id, chunk_id)
+    chunk = next((item for item in result.get("retrieved_evidence", []) if item["id"] == chunk_id), None)
+    if not chunk and result.get("retrieval_method") != "keywords":
+        chunk = _store().get_chunk(analysis_id, chunk_id)
     if not chunk:
         raise HTTPException(404, "Evidence chunk not found")
     return chunk

@@ -138,7 +138,7 @@ class AIProviderError(AIServiceError):
 
 
 class AIOutputError(AIServiceError):
-    public_message = "Gemini returned invalid output. No changes were saved; please try again."
+    public_message = "Gemini returned an answer that could not be verified."
 
 
 class LLMService:
@@ -247,6 +247,8 @@ class LLMService:
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise AITimeoutError() from exc
         except Exception as exc:
+            if type(exc).__name__ == "APIConnectionError":
+                raise AIProviderError("Could not connect to Gemini. Check the network connection.") from exc
             code = getattr(exc, "code", None) or getattr(exc, "status_code", None)
             try:
                 code = int(code)

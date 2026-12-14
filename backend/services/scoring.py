@@ -1,27 +1,26 @@
+"""Evidence coverage uses every extracted criterion, including unresolved items."""
+POINTS = {"supported": 1.0, "partial": 0.5, "not_found": 0.0, "uncertain": 0.0}
+
+
 def evidence_coverage(requirements):
-    weights = {"supported": 1.0, "partial": 0.5, "not_found": 0.0}
-    evaluated = [item for item in requirements if item["status"] in weights]
-    uncertain = [item for item in requirements if item["status"] == "uncertain"]
-    earned = sum(weights[item["status"]] for item in evaluated)
-    score = round((earned / len(evaluated) * 100), 1) if evaluated else 0.0
-    required = [item for item in evaluated if item.get("category") == "required"]
-    preferred = [item for item in evaluated if item.get("category") == "preferred"]
+    def percentage(items):
+        if not items:
+            return None
+        return round(100 * sum(POINTS[item["status"]] for item in items) / len(items), 1)
 
-    def category_coverage(items):
-        points = sum(weights[item["status"]] for item in items)
-        return {
-            "coverage": round(points / len(items) * 100, 1) if items else None,
-            "evaluated": len(items),
-        }
+    def evaluated(items):
+        return sum(item["status"] != "uncertain" for item in items)
 
-    required_result = category_coverage(required)
-    preferred_result = category_coverage(preferred)
-    return {
-        "evidence_coverage": score,
-        "evaluated_requirements": len(evaluated),
-        "uncertain_requirements": len(uncertain),
-        "mandatory_coverage": required_result["coverage"],
-        "mandatory_evaluated_requirements": required_result["evaluated"],
-        "preferred_coverage": preferred_result["coverage"],
-        "preferred_evaluated_requirements": preferred_result["evaluated"],
+    result = {
+        "scoring_version": 2,
+        "evidence_coverage": percentage(requirements),
+        "total_requirements": len(requirements),
+        "evaluated_requirements": evaluated(requirements),
+        "uncertain_requirements": len(requirements) - evaluated(requirements),
     }
+    for category, prefix in (("required", "mandatory"), ("preferred", "preferred")):
+        subset = [item for item in requirements if item.get("category") == category]
+        result[f"{prefix}_coverage"] = percentage(subset)
+        result[f"{prefix}_evaluated_requirements"] = evaluated(subset)
+        result[f"{category}_requirement_count"] = len(subset)
+    return result

@@ -117,7 +117,7 @@ def test_scoring():
         {"status": "uncertain"},
     ]
     result = evidence_coverage(requirements)
-    assert result["evidence_coverage"] == 50.0
+    assert result["evidence_coverage"] == 37.5
     assert result["evaluated_requirements"] == 3
     assert result["uncertain_requirements"] == 1
 
@@ -129,10 +129,10 @@ def test_scoring_reports_required_and_preferred_coverage_separately():
         {"status": "partial", "category": "preferred"},
         {"status": "uncertain", "category": "preferred"},
     ])
-    assert result["evidence_coverage"] == 50.0
+    assert result["evidence_coverage"] == 37.5
     assert result["mandatory_coverage"] == 50.0
     assert result["mandatory_evaluated_requirements"] == 2
-    assert result["preferred_coverage"] == 50.0
+    assert result["preferred_coverage"] == 25.0
     assert result["preferred_evaluated_requirements"] == 1
 
 
@@ -199,13 +199,12 @@ def test_parser_recognizes_symbolic_languages_and_inline_section_labels():
     requirements = extract_requirements(
         "Required skills: C++ and C# experience. Preferred skills: Go and Kubernetes."
     )
-    assert len(requirements) == 2
+    assert len(requirements) == 3
     required = next(item for item in requirements if item["category"] == "required")
-    preferred = next(item for item in requirements if item["category"] == "preferred")
+    preferred = [item["requirement"] for item in requirements if item["category"] == "preferred"]
     assert "C++" in required["requirement"]
     assert "C#" in required["requirement"]
-    assert "Go" in preferred["requirement"]
-    assert "Kubernetes" in preferred["requirement"]
+    assert preferred == ["Go", "Kubernetes"]
 
 
 def test_ai_analysis_uses_validated_citations_and_requirement_ids():

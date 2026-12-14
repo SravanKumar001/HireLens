@@ -2,10 +2,16 @@ from pydantic import BaseModel, ConfigDict, Field
 from typing import Annotated, Any, Literal
 
 
+class PreviewRequest(BaseModel):
+    jd_text: str = Field(min_length=1, max_length=40_000)
+
+
 class AnalyzeRequest(BaseModel):
-    resume_text: str = Field(min_length=1)
+    mode: Literal["local", "gemini"] = "local"
+    role_title: str = Field(default="", max_length=120)
+    resume_text: str = Field(min_length=1, max_length=150_000)
     resume_filename: str = ""
-    jd_text: str = Field(min_length=1)
+    jd_text: str = Field(min_length=1, max_length=40_000)
     jd_filename: str = ""
     resume_metadata: dict[str, Any] = Field(default_factory=dict)
     resume_document_id: str = ""

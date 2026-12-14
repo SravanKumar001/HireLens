@@ -27,6 +27,8 @@ def _chunk_segment(text, document_type, filename, chunk_size, overlap, section, 
                 "page": page,
             })
             index += 1
+        if end == len(text):
+            break
         start = end - overlap if end - overlap > start else end
     return chunks
 
@@ -54,7 +56,7 @@ def chunk_document(text, document_type, filename, chunk_size=700, overlap=100, m
             if not valid_offsets or not isinstance(page, int) or isinstance(page, bool) or page < 1:
                 chunks = []
                 break
-            page_text = re.sub(r"\s+", " ", text[start:end]).strip()
+            page_text = re.sub(r"[^\S\n]+", " ", text[start:end]).strip()
             page_chunks = _chunk_segment(
                 page_text,
                 document_type,
@@ -70,12 +72,12 @@ def chunk_document(text, document_type, filename, chunk_size=700, overlap=100, m
         if chunks:
             return chunks
 
-    normalized_text = re.sub(r"\s+", " ", text).strip()
+    normalized_text = re.sub(r"[^\S\n]+", " ", text).strip()
     if not normalized_text:
         return []
-    section = f"{document_type.title()} section 1"
+    section = "Resume text" if document_type == "resume" else "Job description"
     if metadata and metadata.get("format") == "docx":
-        section = "Paragraph 1"
+        section = "Document text"
     return _chunk_segment(
         normalized_text,
         document_type,

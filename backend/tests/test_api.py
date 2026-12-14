@@ -106,7 +106,7 @@ def test_upload_rejects_empty_pdf_and_removes_temporary_file(tmp_path, monkeypat
     assert len(list(tmp_path.iterdir())) == 1
 
 
-def test_analysis_requires_gemini_and_does_not_save_a_demo_report(monkeypatch):
+def test_unconfigured_gemini_saves_an_explicit_local_report(monkeypatch):
     class FakeRetrievalStore:
         deleted = False
 
@@ -119,6 +119,7 @@ def test_analysis_requires_gemini_and_does_not_save_a_demo_report(monkeypatch):
         def delete_analysis(self, _analysis_id):
             self.deleted = True
 
+    monkeypatch.setattr('main.create_analysis', lambda *_: None)
     retrieval = FakeRetrievalStore()
     monkeypatch.setattr("main.retrieval_store", retrieval)
     monkeypatch.setattr("main.llm_service", LLMService(api_key=""))
@@ -126,14 +127,17 @@ def test_analysis_requires_gemini_and_does_not_save_a_demo_report(monkeypatch):
     response = client.post(
         "/api/analyses",
         json={
+            "mode": "gemini",
             "resume_text": "Backend engineer with Java experience.",
             "jd_text": "Required skills: Java experience.",
         },
     )
 
-    assert response.status_code == 503
-    assert "GEMINI_API_KEY" in response.json()["detail"]
-    assert retrieval.deleted
+    assert response.status_code == 200
+    assert response.json()["analysis_mode"] == "local"
+    assert "not configured" in response.json()["notice"]
+    assert response.json()["requirements"][0]["status"] == "supported"
+    assert not retrieval.deleted
 
 
 def test_analysis_api_returns_validated_ai_report(monkeypatch):
@@ -141,8 +145,8 @@ def test_analysis_api_returns_validated_ai_report(monkeypatch):
         def index_document(self, _analysis_id, chunks):
             self.chunk = chunks[0]
 
-        def retrieve_for_query(self, *_args, **_kwargs):
-            return [self.chunk]
+        def retrieve_batch(self, analysis_id, requirements):
+            return {item["requirement_id"]: [self.chunk] for item in requirements}
 
     class FakeLLM:
         model = "mock-model"
@@ -177,6 +181,7 @@ def test_analysis_api_returns_validated_ai_report(monkeypatch):
     response = client.post(
         "/api/analyses",
         json={
+            "mode": "gemini",
             "resume_text": "Built backend services with Python.",
             "jd_text": "Required skills: Python experience.",
         },

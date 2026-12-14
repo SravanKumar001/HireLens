@@ -1,8 +1,7 @@
-import chromadb
-
-
 class RetrievalStore:
     def __init__(self, persist_directory, embedding_service):
+        import chromadb
+
         self.embedding_service = embedding_service
         self.client = chromadb.PersistentClient(path=persist_directory)
 
@@ -84,6 +83,21 @@ class RetrievalStore:
             include=["documents", "metadatas", "distances"],
         )
         return self._format_response(response)
+
+    def retrieve_batch(self, analysis_id, requirements, top_k=3):
+        collection = self._get_collection(analysis_id)
+        if collection is None or not collection.count() or not requirements:
+            return {}
+        response = collection.query(
+            query_embeddings=self.embedding_service.encode([item["detail"] for item in requirements]),
+            n_results=min(top_k, collection.count()),
+            include=["documents", "metadatas", "distances"],
+        )
+        return {
+            item["requirement_id"]: self._format_response({
+                key: [response[key][i]] for key in ("ids", "documents", "metadatas", "distances")
+            }) for i, item in enumerate(requirements)
+        }
 
     def retrieve(self, analysis_id, jd_chunks, top_k=5):
         if not jd_chunks:
