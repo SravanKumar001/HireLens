@@ -12,7 +12,12 @@ def practice_questions(requirements):
         topic = item["requirement"].rstrip(".")
         evidence = item.get("evidence_sources", []) if item["status"] in ("supported", "partial") else []
         if evidence:
-            prompt = f'Your resume mentions “{evidence[0]["quote"][:140]}”. How does that work relate to {topic}?'
+            quote = evidence[0]["quote"]
+            excerpt = quote if len(quote) <= 140 else quote[:137].rsplit(" ", 1)[0] + "…"
+            if index % 2:
+                prompt = f'“{excerpt}” What was your own contribution, and how did you explain a decision about {topic} to someone else?'
+            else:
+                prompt = f'“{excerpt}” How did you use {topic} here, and how did you check the result?'
             steps = ["Describe the project and your role.", "Explain one decision you made.",
                      "Give a result you can verify and one limitation."]
         elif index % 2:
@@ -42,7 +47,7 @@ def editing_suggestions(resume, requirements):
             continue
         revised = re.sub(r"(?i)\bin order to\b", "to", line)
         revised = re.sub(r"(?i)\butilizing\b", "using", revised)
-        revised = re.sub(r"(?i)\bwas responsible for\b", "Responsible for", revised)
+        revised = re.sub(r"(?i)^(?:i )?was responsible for\b", "Responsible for", revised)
         revised = revised[0].upper() + revised[1:]
         if revised[-1] not in ".!?":
             revised += "."

@@ -281,7 +281,7 @@ def test_ai_analysis_rejects_unexpected_requirement_and_fabricated_quote():
             return AIAnalysisOutput(
                 role_title="Backend Engineer",
                 executive_summary="Summary.",
-                summary_evidence=[],
+                summary_evidence=[AIEvidenceQuote(citation_id="resume-chunk", quote="Built backend services with Python.")],
                 requirements=[
                     AIRequirementDecision(
                         requirement_id=self.requirement_id,
@@ -309,6 +309,12 @@ def test_ai_analysis_rejects_unexpected_requirement_and_fabricated_quote():
         analyze_documents(
             retrieved[0]["text"], jd_text, [], [], retrieved,
             StubLLM(parsed[0]["requirement_id"], "Led a team of 12 engineers."),
+            "analysis-id", {parsed[0]["requirement_id"]: retrieved},
+        )
+    with pytest.raises(AIOutputError):
+        analyze_documents(
+            retrieved[0]["text"], jd_text, [], [], retrieved,
+            StubLLM(parsed[0]["requirement_id"], "Built backend services"),
             "analysis-id", {parsed[0]["requirement_id"]: retrieved},
         )
 

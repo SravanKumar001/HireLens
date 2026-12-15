@@ -251,7 +251,7 @@ def create_analysis(analysis_id, payload, result, user_id):
         conn.execute(
             """INSERT INTO analyses
             (id, payload_json, result_json, evidence_coverage, role_title, created_at, user_id, is_saved)
-            VALUES (?, ?, ?, ?, ?, ?, ?, 1)""",
+            VALUES (?, ?, ?, ?, ?, ?, ?, 0)""",
             (
                 analysis_id,
                 json.dumps(payload),
@@ -267,7 +267,7 @@ def create_analysis(analysis_id, payload, result, user_id):
 def list_analyses(user_id, query="", saved_only=False):
     init_db()
     with connect() as conn:
-        sql = "SELECT id, payload_json, evidence_coverage, role_title, created_at, is_saved FROM analyses WHERE user_id=?"
+        sql = "SELECT id, payload_json, evidence_coverage, role_title, created_at, is_saved, json_extract(result_json, '$.scoring_version') AS scoring_version FROM analyses WHERE user_id=?"
         params = [user_id]
         if saved_only:
             sql += " AND is_saved=1"
@@ -287,6 +287,8 @@ def list_analyses(user_id, query="", saved_only=False):
             "is_saved": bool(row["is_saved"]),
             "resume_filename": resume_filename,
             "jd_filename": jd_filename,
+            "mode": payload.get("mode", "local"),
+            "legacy": row["scoring_version"] != 2,
         }
         searchable = " ".join((result["role_title"] or "", resume_filename, jd_filename)).casefold()
         if not search or search in searchable:

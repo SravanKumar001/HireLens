@@ -12,8 +12,9 @@ proficient proficiency proven background good excellent hands years year yrs
 development develop developing built build building based relevant plus technical
 """.split())
 NEGATED = re.compile(
-    r"\b(?:no|never|without|lack(?:ing)?|not|haven't|didn't|learning|studying|"
-    r"plan(?:ning)? to|want to)\b", re.I
+    r"\b(?:no|never|without|lack(?:ing)?|not|haven't|didn't|studying|"
+    r"plan(?:ning)? to|want to|currently learning|i am learning|still learning)\b|"
+    r"^learning\b", re.I
 )
 YEARS = re.compile(r"\b(\d+)\+?\s*(?:years?|yrs?)\b", re.I)
 
@@ -35,12 +36,21 @@ def _rank(target, passage):
     return 4 * len(skills & present) + len(words & other)
 
 
+def rank_documents(requirements, chunks, limit=3):
+    """Read each resume passage once, even for jobs with many criteria."""
+    passages = [(_features(chunk["text"]), chunk) for chunk in chunks]
+    groups = {}
+    for item in requirements:
+        target = _features(item.get("detail") or item["requirement"])
+        ranked = [(_rank(target, features), chunk) for features, chunk in passages]
+        ranked.sort(key=lambda pair: -pair[0])
+        groups[item["requirement_id"]] = [chunk for score, chunk in ranked if score > 0][:limit]
+    return groups
+
+
 def rank_passages(requirement, chunks, limit=3):
-    """Retrieve relevant passages and keep their complete text for citation lookup."""
-    target = _features(requirement.get("detail") or requirement["requirement"])
-    ranked = [(_rank(target, _features(chunk["text"])), chunk) for chunk in chunks]
-    ranked.sort(key=lambda pair: -pair[0])
-    return [chunk for score, chunk in ranked if score > 0][:limit]
+    item = {"requirement_id": "single", **requirement}
+    return rank_documents([item], chunks, limit)[item["requirement_id"]]
 
 
 def assess_quote(detail, quote):

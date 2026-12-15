@@ -196,6 +196,17 @@ def test_missing_api_key_is_an_explicit_configuration_error():
         LLMService(api_key="").generate_analysis([], {})
 
 
+def test_provider_initialization_is_lazy_and_failure_is_recoverable(monkeypatch):
+    def unavailable(**kwargs):
+        raise ImportError("Missing optional proxy dependency")
+
+    monkeypatch.setattr(genai, "Client", unavailable)
+    service = LLMService(api_key="test-key")
+    assert service.client is None
+    with pytest.raises(AIProviderError):
+        service.generate_analysis([], {})
+
+
 def test_gemini_invalid_json_is_not_replaced_with_a_demo_response():
     interactions = FakeInteractions(response=SimpleNamespace(status="completed", output_text="not JSON"))
     service = LLMService(api_key="test-key", client=SimpleNamespace(interactions=interactions))
@@ -228,7 +239,10 @@ def test_installed_sdk_serializes_an_interactions_structured_request():
     transport = httpx.Client(transport=httpx.MockTransport(reject_request))
     client = genai.Client(
         api_key="test-key",
-        http_options=types.HttpOptions(httpx_client=transport),
+        http_options=types.HttpOptions(
+            httpx_client=transport,
+            async_client_args={"transport": httpx.MockTransport(reject_request)},
+        ),
     )
     service = LLMService(api_key="test-key", model="test-model", client=client)
 

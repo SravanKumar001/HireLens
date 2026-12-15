@@ -39,6 +39,12 @@ def test_preference_does_not_leak_and_or_is_one_criterion():
     assert [r["category"] for r in criteria] == ["required", "preferred", "required"]
 
 
+@pytest.mark.parametrize("title", ["Python developer", "SOC Analyst", "Role: Machine Learning Engineer"])
+def test_role_is_not_an_extra_skill(title):
+    criteria = extract_requirements(title + "\nRequirements:\nPython\nGit")
+    assert [r["detail"] for r in criteria] == ["Python", "Git"]
+
+
 def test_uncertain_is_counted_in_the_denominator():
     items = [{"status": "supported"}] + [{"status": "uncertain"}] * 9
     assert evidence_coverage(items)["evidence_coverage"] == 10
@@ -52,6 +58,9 @@ def test_uncertain_is_counted_in_the_denominator():
     ("3 years of Java", "I used Java for 2 years.", "partial"),
     ("Java", "Developed JavaScript tools.", "not_found"),
     ("C", "Programmed in C++.", "not_found"),
+    ("Machine learning", "Built machine learning models in Python.", "supported"),
+    ("Python", "Built machine learning models in Python.", "supported"),
+    ("Python", "Learning Python.", "uncertain"),
 ])
 def test_relevance(requirement, passage, expected):
     assert assess_quote(requirement, passage) == expected
@@ -115,3 +124,33 @@ def test_service_error_falls_back_without_changing_history(client, monkeypatch):
     assert "Provider unavailable." in report["notice"]
     assert report["evidence_coverage"] == 100
     assert len(client.get("/api/analyses").json()["analyses"]) == 1
+    assert client.get("/api/analyses").json()["analyses"][0]["mode"] == "local"
+
+
+def test_unavailable_vector_index_is_discarded(client, monkeypatch):
+    class BrokenIndex:
+        def index_document(self, analysis_id, chunks):
+            self.id = analysis_id
+
+        def retrieve_batch(self, analysis_id, requirements):
+            raise RuntimeError("Unavailable")
+
+        def delete_analysis(self, analysis_id):
+            self.removed = analysis_id
+
+    class Offline:
+        api_key = "test"
+
+        def generate_analysis(self, requirements, passages):
+            assert passages["req-1"][0]["text"] == "Built Python apps"
+            raise AIProviderError()
+
+    index = BrokenIndex()
+    monkeypatch.setattr(main, "retrieval_store", index)
+    monkeypatch.setattr(main, "llm_service", Offline())
+    report = client.post("/api/analyses", json={
+        "mode": "gemini", "resume_text": "Built Python apps", "jd_text": "Required: Python"
+    }).json()
+    assert index.id == index.removed == report["analysis_id"]
+    assert report["retrieval_method"] == "keywords"
+    assert report["analysis_mode"] == "local"

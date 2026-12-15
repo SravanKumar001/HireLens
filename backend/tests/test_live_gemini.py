@@ -2,7 +2,7 @@ import os
 import pytest
 
 
-@pytest.mark.skipif(not os.getenv("GEMINI_API_KEY"), reason="GEMINI_API_KEY not configured")
+@pytest.mark.skipif(os.getenv("HIRELENS_LIVE_TEST") != "1", reason="Live provider test is opt-in")
 def test_live_gemini_smoke():
     from services.llm import LLMService
     from services.analysis import analyze_documents, parse_job_description

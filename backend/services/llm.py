@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 
 import httpx
-from google import genai
 from pydantic import ValidationError
 
 from schemas.models import (
@@ -145,9 +144,7 @@ class LLMService:
     def __init__(self, api_key=None, model=None, client=None):
         self.api_key = api_key if api_key is not None else os.getenv("GEMINI_API_KEY")
         self.model = model or os.getenv("GEMINI_MODEL", DEFAULT_MODEL)
-        self.client = client if client is not None else (
-            genai.Client(api_key=self.api_key) if self.api_key else None
-        )
+        self.client = client
 
     def generate_analysis(self, requirements, evidence_by_requirement):
         payload = {
@@ -227,9 +224,13 @@ class LLMService:
         )
 
     def _generate_structured(self, payload, output_model, instruction, max_output_tokens):
-        if not self.client:
+        if self.client is None and not self.api_key:
             raise AIConfigurationError()
         try:
+            if self.client is None:
+                from google import genai
+
+                self.client = genai.Client(api_key=self.api_key)
             interaction = self.client.interactions.create(
                 model=self.model,
                 input=json.dumps(payload, ensure_ascii=False),
@@ -244,6 +245,8 @@ class LLMService:
                 automatic_continuation=False,
                 timeout=45,
             )
+        except ImportError as exc:
+            raise AIProviderError("Gemini dependencies are unavailable on the server.") from exc
         except (TimeoutError, httpx.TimeoutException) as exc:
             raise AITimeoutError() from exc
         except Exception as exc:

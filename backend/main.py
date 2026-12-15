@@ -3,6 +3,7 @@ import os
 import re
 import sqlite3
 from contextlib import asynccontextmanager
+from importlib.util import find_spec
 from pathlib import Path
 from uuid import uuid4
 
@@ -44,7 +45,8 @@ from schemas.models import (
 )
 from services import auth as auth_service
 from services.analysis import analyze_documents, analyze_locally, parse_job_description
-from services.matching import rank_passages
+from services.matching import rank_documents
+from services.requirements import ROLE_TITLE
 from services.practice import editing_suggestions, practice_questions
 from services.chunking import chunk_document
 from services.evaluation import run_evaluation
@@ -82,6 +84,8 @@ app.add_middleware(
         "http://127.0.0.1:5173",
         "http://localhost:5174",
         "http://127.0.0.1:5174",
+        "http://localhost:5175",
+        "http://127.0.0.1:5175",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -171,9 +175,7 @@ def _role_title(payload):
     if payload.role_title.strip():
         return payload.role_title.strip()
     first = payload.jd_text.strip().splitlines()[0].strip("# []*")
-    if len(first) <= 90 and re.search(
-        r"\b(engineer|analyst|developer|intern|designer|manager|scientist|consultant|specialist)\b", first, re.I
-    ):
+    if ROLE_TITLE.fullmatch(first):
         return re.sub(r"^(role|job title|position)\s*:\s*", "", first, flags=re.I)
     if payload.jd_filename and "." in payload.jd_filename:
         return Path(payload.jd_filename).stem.replace("_", " ")[:100]
@@ -198,7 +200,7 @@ def _perform_analysis(payload, user_id):
     chunks = chunk_document(
         payload.resume_text, "resume", payload.resume_filename or "Resume", metadata=payload.resume_metadata,
     )
-    local = {item["requirement_id"]: rank_passages(item, chunks) for item in requirements}
+    local = rank_documents(requirements, chunks)
     notice = ""
     result = None
     indexed = False
@@ -209,18 +211,22 @@ def _perform_analysis(payload, user_id):
             notice = "This job exceeds the 30-criterion limit for a Gemini request."
         else:
             candidates = local
+            store = None
             try:
                 store = _store()
                 if getattr(store, "embedding_service", False) is None:
                     store.embedding_service = EmbeddingService()
                 store.index_document(analysis_id, chunks)
-                indexed = True
                 semantic = store.retrieve_batch(analysis_id, requirements)
                 candidates = {
                     key: list({c["id"]: c for c in local[key][:1] + semantic.get(key, []) + local[key]}.values())[:3]
                     for key in local
                 }
-            except (OSError, ImportError, RuntimeError, ValueError) as exc:
+                indexed = True
+            except Exception as exc:
+                # An optional vector database failure must not block keyword retrieval.
+                if store is not None:
+                    _discard_index(store, analysis_id)
                 logger.info("Semantic retrieval unavailable (%s). Using keyword search.", type(exc).__name__)
                 notice = "Semantic search was unavailable. Passages were selected by keyword."
             try:
@@ -233,7 +239,7 @@ def _perform_analysis(payload, user_id):
             except AIServiceError as exc:
                 notice = exc.public_message
                 if indexed:
-                    store.delete_analysis(analysis_id)
+                    _discard_index(store, analysis_id)
                     indexed = False
 
     if result is None:
@@ -244,12 +250,20 @@ def _perform_analysis(payload, user_id):
     result["retrieval_method"] = "hybrid" if indexed else "keywords"
     result["resume_filename"] = payload.resume_filename
     try:
-        create_analysis(analysis_id, payload.model_dump(), result, user_id)
+        # Repeating a fallback report should stay local until the user opts in again.
+        create_analysis(analysis_id, {**payload.model_dump(), "mode": result["analysis_mode"]}, result, user_id)
     except Exception:
         if indexed:
-            _store().delete_analysis(analysis_id)
+            _discard_index(store, analysis_id)
         raise
     return {"analysis_id": analysis_id, **result}
+
+
+def _discard_index(store, analysis_id):
+    try:
+        store.delete_analysis(analysis_id)
+    except Exception:
+        logger.warning("Could not clean up incomplete index %s", analysis_id)
 
 
 def _unique_passages(groups):
@@ -511,7 +525,7 @@ def remove_account(
 @app.get("/api/settings/status")
 def settings_status():
     return {
-        "gemini_configured": bool(llm_service.api_key),
+        "gemini_configured": bool(llm_service.api_key and find_spec("google") and find_spec("google.genai")),
         "model": llm_service.model,
         "embedding_model": EmbeddingService.model_name,
         "default_mode": "local",

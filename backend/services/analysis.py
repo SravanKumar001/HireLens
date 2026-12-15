@@ -33,7 +33,7 @@ def analyze_locally(parsed, role_title, retrieved, by_requirement):
     ]
     summary = f"Your resume directly matches {len(strengths)} of {len(requirements)} criteria."
     if gaps:
-        summary += f" Review the evidence for {gaps[0]['requirement'].rstrip('.')} first."
+        summary += f" Start by reviewing “{gaps[0]['requirement'].rstrip('.')}”."
     else:
         summary += " Check that your examples describe what you contributed."
     return _report(

@@ -102,6 +102,10 @@ HEADING_ALIASES = {
     for heading in headings
 }
 GENERAL_HEADINGS = {"career prospective", "career prospects", "your future profile", "future profile"}
+ROLE_TITLE = re.compile(
+    r"^(?:(?:role|job title|position)\s*:\s*)?[\w .+#/-]{0,70}"
+    r"\b(?:engineer|analyst|developer|intern|designer|manager|scientist|consultant|specialist)$", re.I
+)
 
 
 def _clean_jd_text(text):
@@ -205,7 +209,11 @@ def parse_job_description(jd_text):
     context = {"company_information": [], "benefits": [], "general_descriptions": []}
     found = {}
     section = "general"
-    for raw in _split_sentences(_clean_jd_text(jd_text)):
+    lines = _split_sentences(_clean_jd_text(jd_text))
+    for index, raw in enumerate(lines):
+        if index == 0 and len(lines) > 1 and ROLE_TITLE.fullmatch(raw.strip("# []*")):
+            context["general_descriptions"].append(raw)
+            continue
         heading = _heading_section(raw)
         if heading:
             section = heading
