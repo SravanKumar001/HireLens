@@ -1,16 +1,34 @@
-# React + Vite
+# HireLens frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+The workspace uses React, Vite and React Router. See the [project setup](../README.md) for installation and the Windows launcher.
 
-Currently, two official plugins are available:
+## Run in separate terminals
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+From the repository root, launch the API in one PowerShell terminal.
 
-## React Compiler
+```powershell
+Set-Location backend
+.\.venv\Scripts\python.exe -m uvicorn main:app --reload --host 127.0.0.1 --port 8001
+```
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+Launch Vite in another.
 
-## Expanding the Oxlint configuration
+```powershell
+Set-Location frontend
+npm.cmd ci
+npm.cmd run dev -- --host 127.0.0.1 --port 5175 --strictPort
+```
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+Open [the workspace](http://127.0.0.1:5175). Vite proxies `/api` to `http://127.0.0.1:8001`. Set `HIRELENS_API_TARGET` before starting Vite to change the destination. Provider keys belong on the server.
+
+## Main files
+
+- `src/App.jsx` handles sign-in, initial session checks and routing.
+- `src/pages/` contains the comparison, report, library, history and account screens.
+- `src/components/` contains navigation, document inputs, evidence review and the dashboard. The chart bundle loads when the chart section is opened.
+- `src/comparison.js` contains the example and prepares the comparison request.
+- `src/workspace.js` centralizes API requests and the authentication context.
+
+## Check changes
+
+Run `npm.cmd test` for request and component tests, `npm.cmd run lint` for linting or `npm.cmd run build` to run the tests and create `dist/`. For a manual check, use **Try an example**, compare the documents and inspect the Python quote under **Evidence**. All five report tabs should be visible at phone width.
