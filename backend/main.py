@@ -168,7 +168,10 @@ def _remove_index(analysis_id, result):
     # Fresh local reports keep their source passages in SQLite only.
     if result and result.get("retrieval_method") == "keywords":
         return
-    _store().delete_analysis(analysis_id)
+    try:
+        _store().delete_analysis(analysis_id)
+    except ImportError as exc:
+        raise HTTPException(503, "Install the full backend requirements to remove this report's vector index.") from exc
 
 
 def _role_title(payload):

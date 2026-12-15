@@ -1,10 +1,11 @@
 import json
+import os
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 
-DB_PATH = Path(__file__).resolve().parent / "hirelens.db"
+DB_PATH = Path(os.getenv("HIRELENS_DATA_DIR") or Path(__file__).resolve().parent) / "hirelens.db"
 UPLOAD_DIR = Path(__file__).resolve().parents[1] / "uploads"
 
 

@@ -3,6 +3,9 @@ backend/.env
 .env
 backend/__pycache__/
 backend/database/hirelens.db
+backend/database/hirelens.db-*
+frontend/.env
+frontend/.env.local
 backend/chroma/
 backend/uploads/
 node_modules/

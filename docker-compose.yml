@@ -8,8 +8,9 @@ services:
       GEMINI_MODEL: ${GEMINI_MODEL:-gemini-3.5-flash-lite}
       HIRELENS_COOKIE_SECURE: ${HIRELENS_COOKIE_SECURE:-false}
       HF_HOME: /models
+      HIRELENS_DATA_DIR: /data
     volumes:
-      - hirelens_data:/app/database
+      - hirelens_data:/data
       - hirelens_chroma:/app/chroma
       - hirelens_uploads:/app/uploads
       - hirelens_models:/models
@@ -19,10 +20,10 @@ services:
         - python
         - -c
         - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=3)"
-      interval: 30s
+      interval: 5s
       timeout: 5s
       retries: 5
-      start_period: 300s
+      start_period: 30s
   frontend:
     build: ./frontend
     ports:
